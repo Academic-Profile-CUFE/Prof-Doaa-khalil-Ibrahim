@@ -1,0 +1,26 @@
+import unittest
+from unittest.mock import patch
+import build as b
+
+class Tests(unittest.TestCase):
+    def test_normalization(self):
+        self.assertEqual(b.doi('https://doi.org/10.1234/ABC'),'10.1234/abc')
+        self.assertFalse(b.doi('10.1234/"><script>'))
+    def test_orcid(self):
+        ids=[{'external-id-type':'doi','external-id-value':'10.1234/'+r,'external-id-relationship':r} for r in ['self','part-of']]
+        with patch('build.get',return_value={'group':[{'external-ids':{'external-id':ids}}]}):
+            self.assertEqual(b.orcid(),({'10.1234/self'},1))
+    def test_scholar(self):
+        with patch.dict(b.os.environ,SEARCHAPI_KEY='test'),patch('build.get',return_value={'author':{'name':'D Ibrahim'},'cited_by':{'table':{'rows':[['Citations','1,000'],['h-index','8'],['i10-index','7']]}}}):
+            self.assertEqual(b.scholar()['citations'],1000)
+    def test_cache(self):
+        data={'dates':{},'sources':{},'works':{'old':{}},'checked':{}}
+        with patch.dict(b.os.environ,{},clear=True),patch('build.get',side_effect=TimeoutError),self.assertRaises(RuntimeError):
+            b.refresh(data)
+        self.assertIn('old',data['works'])
+    def test_author(self):
+        x={'DOI':'10.1234/abc','type':'journal-article','author':[{'family':'Smith','given':'A'}]}
+        with patch('build.get',return_value={'message':x}):
+            self.assertIsNone(b.crossref(x['DOI']))
+            x.update(author=[{'family':'Ibrahim','given':'Doaa'}],title=['Sample & data'],published={'date-parts':[[2025]]})
+            self.assertEqual(b.crossref(x['DOI'])['title'],'Sample &amp; data')
