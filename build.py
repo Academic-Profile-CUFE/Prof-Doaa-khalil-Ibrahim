@@ -16,17 +16,36 @@ def doi(value):
     s=re.sub(r'^(https?://(dx\.)?doi\.org/|doi:\s*)','',str(value).strip().lower())
     return s if re.fullmatch(r'10\.\d{4,9}/[-a-z0-9._;()/+:]+',s) else ''
 
-def orcid():
+def orcid(summaries=None):
     h={'Accept':'application/vnd.orcid+json'}
     if os.getenv('ORCID_TOKEN'):
         h['Authorization']='Bearer '+os.environ['ORCID_TOKEN']
     groups=get('https://pub.orcid.org/v3.0/'+ORCID+'/works',h)['group']
     ids=set()
     for g in groups:
-        for x in g['external-ids']['external-id']:
+        group_ids=set()
+        for x in (g.get('external-ids') or {}).get('external-id',[]):
             if x['external-id-type']=='doi' and x.get('external-id-relationship')=='self':
-                ids.add(doi(x['external-id-value']))
+                group_ids.add(doi(x['external-id-value']))
+        group_ids.discard('')
+        ids.update(group_ids)
+        if summaries is not None and len(group_ids)==1:
+            d=next(iter(group_ids))
+            for row in g.get('work-summary',[]):
+                paper=summary_paper(row,d)
+                if paper:
+                    summaries[d]=paper
+                    break
     return ids-{''},len(groups)
+
+def summary_paper(row,d):
+    kind={'journal-article':'journal','conference-paper':'conf'}.get(row.get('type'))
+    title=(((row.get('title') or {}).get('title') or {}).get('value') or '').strip()
+    year=str(((row.get('publication-date') or {}).get('year') or {}).get('value',''))
+    if not kind or not title or not re.fullmatch(r'(19|20)[0-9]{2}',year):return None
+    venue=(row.get('journal-title') or {}).get('value') or ('Conference paper' if kind=='conf' else 'Journal article')
+    return dict(id='D'+hashlib.sha256(d.encode()).hexdigest()[:9],doi=d,title=html.escape(title),
+                type=kind,year=int(year),authors='',journal=html.escape(venue),details=year,source='ORCID')
 
 def scopus():
     ids=set()
@@ -80,17 +99,19 @@ def crossref(d):
 def refresh(data):
     dates=data['dates']
     succeeded=False
+    summaries={}
     for label,fn,key in [('ORCID',orcid,None),('Scopus',scopus,'ELSEVIER_API_KEY'),('OpenAlex',openalex,'OPENALEX_API_KEY'),('Scholar',scholar,'SEARCHAPI_KEY')]:
         if key and not os.getenv(key):continue
         try:
             if label=='Scholar':data['scholar']=fn()
             else:
-                ids,total=fn()
+                ids,total=fn(summaries) if label=='ORCID' else fn()
                 if not ids:raise ValueError()
                 data['sources'][label]=sorted(ids)
                 if total:data['orcid_count']=total
             dates[label]=TODAY
             succeeded=True
+            print(label, 'updated', len(ids) if label!='Scholar' else 'author metrics')
         except Exception as e:print('::warning::'+label+' unavailable, keeping cache ('+type(e).__name__+')')
     ids=set().union(*data['sources'].values())-set(data.get('exclude',[]))
     errors=0
@@ -100,10 +121,17 @@ def refresh(data):
             time.sleep(.55)
             paper=crossref(d)
             if paper:data['works'][d]=paper
-            else:print('Review manually:',d)
             data['checked'][d]=TODAY
             dates['Crossref']=TODAY
-        except Exception:errors+=1
+        except Exception as exc:
+            print('Crossref lookup failed', d, type(exc).__name__)
+            errors+=1
+    for d in sorted(ids):
+        if d not in data['works'] and d in summaries and d in data['sources'].get('Scopus',[]):
+            data['works'][d]=summaries[d]
+        if d not in data['works']:print('Review manually:',d)
+    print('ORCID summaries used:',sum(p.get('source')=='ORCID' for p in data['works'].values()))
+    print('Records with DOI in cache:',len(data['works']))
     if errors:print('::warning::Crossref requests failed: '+str(errors))
     if not succeeded:
         raise RuntimeError('No author source refreshed. Check provider access. Previous site retained.')
@@ -118,6 +146,8 @@ def build(data):
 
 if __name__=='__main__':
     data=json.loads(CACHE.read_text())
+    if not data.get('works') and not data.get('dates') and Path('baseline.json').exists():
+        data={**json.loads(Path('baseline.json').read_text()),'exclude':data.get('exclude',[])}
     live='--refresh' in sys.argv
     if live:refresh(data)
     build(data)

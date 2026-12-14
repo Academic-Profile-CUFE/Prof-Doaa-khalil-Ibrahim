@@ -24,3 +24,17 @@ class Tests(unittest.TestCase):
             self.assertIsNone(b.crossref(x['DOI']))
             x.update(author=[{'family':'Ibrahim','given':'Doaa'}],title=['Sample & data'],published={'date-parts':[[2025]]})
             self.assertEqual(b.crossref(x['DOI'])['title'],'Sample &amp; data')
+    def test_fallback(self):
+        d='10.1234/example'
+        row={'type':'journal-article','title':{'title':{'value':'A & B'}},'publication-date':{'year':{'value':'2024'}}}
+        obj={'group':[{'external-ids':{'external-id':[{'external-id-type':'doi','external-id-value':d,'external-id-relationship':'self'}]},'work-summary':[row]}]}
+        data={'sources':{'Scopus':[d]},'dates':{},'works':{},'checked':{}}
+        with patch.dict(b.os.environ,{},clear=True),patch('build.get',return_value=obj),patch('build.crossref',return_value=None),patch('build.time.sleep'):
+            b.refresh(data)
+            self.assertEqual(data['works'][d]['title'],'A &amp; B')
+            self.assertFalse(data['works'][d]['authors'])
+            data['works'][d]={'title':'Kept'}
+            b.refresh(data)
+            self.assertEqual(data['works'][d]['title'],'Kept')
+    def test_missing_year(self):
+        self.assertIsNone(b.summary_paper({'type':'journal-article'},'10.1234/example'))

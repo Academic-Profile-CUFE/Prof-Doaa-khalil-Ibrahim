@@ -420,6 +420,7 @@ summary{color:var(--teal);font-weight:600;cursor:pointer}
           </div>
           <div class="filter-grp">
             <button class="filt active" onclick="setFilter(this,'all')">All</button>
+            <button class="filt" onclick="setFilter(this,'journals')">Journals</button>
             <button class="filt" onclick="setFilter(this,'prot')">Protection</button>
             <button class="filt" onclick="setFilter(this,'lfc')">LFC / Microgrids</button>
             <button class="filt" onclick="setFilter(this,'renew')">Renewable Energy</button>
@@ -521,13 +522,13 @@ const curated = [
    title:'Performance Enhancement of Doubly-Fed Induction Generator-Based Wind Energy System',
    authors:'T. A. Boghdady, I. A. Sweed, and <strong>D. K. Ibrahim</strong>',
    journal:'International Journal of Renewable Energy Research (IJRER)',details:'Vol. 13, Issue 1, pp. 311-325, 2023',
-   doi:null,
+   doi:'10.20508/ijrer.v13i1.13649.g8685',
    abstract:'Proposes a technique to enhance the performance of DFIG-based wind energy systems for improved power quality and stability. Evaluated under various wind speed conditions and grid disturbances.'},
   {id:'J3',type:'renew',year:2023,
    title:'Applying Marine Predators Algorithm for Optimizing the Layout of Wind Turbines',
    authors:'M. H. Alham, M. F. Gad, and <strong>D. K. Ibrahim</strong>',
    journal:'International Journal of Renewable Energy Research (IJRER)',details:'Vol. 13, Issue 2, pp. 730-740, 2023',
-   doi:null,
+   doi:'10.20508/ijrer.v13i2.13839.g8746',
    abstract:'Applies the Marine Predators Algorithm (MPA) for optimizing the spatial layout of wind turbines in a wind farm to maximize energy output and minimize wake effects. Compared to state-of-the-art layout optimization techniques.'},
   {id:'J2',type:'lfc',year:2023,
    title:'Enhancing the Conventional Controllers for Load Frequency Control of Isolated Microgrids Using Proposed Multi-Objective Formulation via Artificial Rabbits Optimization Algorithm',
@@ -625,7 +626,8 @@ function dashboard(){
    document.querySelectorAll('.gs').forEach(n=>n.textContent=a.citations.toLocaleString('en-US'));
    animateCount('s-cites',a.citations);
  }else byId('s-cites').textContent='2,226+';
- const info=PUBS.length+' works listed here. '+(cache.orcid_count?cache.orcid_count+' ORCID records before filtering. ':'Selected publications from the original site. ');
+ const conferences=PUBS.filter(p=>p.type==='conf').length;
+ const info=PUBS.length+' listed works · '+(PUBS.length-conferences)+' journal articles · '+conferences+' conference papers. '+(cache.orcid_count?cache.orcid_count+' ORCID records before filtering. ':'Selected publications from the original site. ');
  byId('coverage').textContent=info;
  byId('status').textContent=(a?'Google Scholar · h-index '+a.hindex+' · i10-index '+a.i10index:'* Google Scholar citations from the original site. Refresh pending.')+'   '+Object.entries(cache.dates).map(([k,v])=>k+' '+v).join(' · ');
  const counts={}; for(const p of PUBS)counts[p.year]=(counts[p.year]||0)+1;
@@ -645,7 +647,7 @@ function renderPubs() {
   const sort = document.querySelector('#sort').value;
   let data = PUBS.filter(p => {
     const match = !q || p.title.toLowerCase().includes(q) || p.authors.replace(/<[^>]+>/g,'').toLowerCase().includes(q) || p.journal.toLowerCase().includes(q);
-    const filt = currentFilter==='all' || p.type===currentFilter;
+    const filt = currentFilter==='all' || p.type===currentFilter || (currentFilter==='journals' && p.type!=='conf');
     return (match || (p.doi||'').toLowerCase().includes(q)) && filt && (!byId('year').value || +byId('year').value===p.year);
   });
   data.sort((a,b) => sort==='cites' ? (b.cites??-1)-(a.cites??-1) : sort==='oldest' ? a.year-b.year : b.year-a.year);
@@ -664,13 +666,13 @@ function pubCard(p) {
   const absBtn = p.abstract ? `<button class="btn-sm" onclick="toggleAbs('abs-${p.id}',this)"><i class="fas fa-chevron-down"></i>Abstract</button>` : '';
   const absDiv = p.abstract ? `<div class="pub-abstract" id="abs-${p.id}">${p.abstract}</div>` : '';
   return `<div class="pub-card ${p.type}">
-    <div class="pub-top"><div class="pub-badges">${badges.join('')}</div><span style="font-size:12px;font-weight:600;color:var(--soft)">[${p.id}]</span></div>
+    <div class="pub-top"><div class="pub-badges">${badges.join('')}</div><span style="font-size:12px;font-weight:600;color:var(--soft)">${p.id.startsWith('D')?'':'['+p.id+']'}</span></div>
     <div class="pub-title">${p.title}</div>
-    <div class="pub-authors">${p.authors}</div>
+    <div class="pub-authors">${p.authors||'ORCID record · Follow DOI for author list'}</div>
     <div class="pub-journal"><b>${p.journal}</b> · ${p.details}${p.cites!=null?' · Crossref citations: '+p.cites:''}</div>
     <div class="pub-actions">
       ${doiBtn}
-      <button class="btn-sm" onclick="copyCite('${p.id}')"><i class="fas fa-copy"></i>Copy Citation</button>
+      ${p.authors ? `<button class="btn-sm" onclick="copyCite('${p.id}')"><i class="fas fa-copy"></i>Copy Citation</button>` : ''}
       ${absBtn}
     </div>
     ${absDiv}
