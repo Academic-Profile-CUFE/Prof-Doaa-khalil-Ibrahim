@@ -426,8 +426,9 @@ summary{color:var(--teal);font-weight:600;cursor:pointer}
             <button class="filt" onclick="setFilter(this,'renew')">Renewable Energy</button>
             <button class="filt" onclick="setFilter(this,'smart')">Smart Grid</button>
             <button class="filt" onclick="setFilter(this,'conf')">Conference</button>
+            <button class="filt" onclick="setFilter(this,'nodoi')">No DOI listed</button>
           </div>
-          <select aria-label="Filter year" id="year" class="pub-sort" onchange="renderPubs()"></select><select aria-label="Sort publications" id="sort" class="pub-sort" onchange="renderPubs()">
+          <select aria-label="Filter year"  id="year" class="pub-sort" onchange="renderPubs()"></select><select aria-label="Sort publications" id="sort" class="pub-sort" onchange="renderPubs()">
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
           <option value="cites">Crossref citations</option></select>
@@ -606,6 +607,11 @@ for(const [d,p] of Object.entries(cache.works)){
   if(old){old.doi ||= d;old.cites=p.cites}
   else PUBS.push(p);
 }
+for(const [k,p] of Object.entries(cache.orcid_extra||{})){
+  if(skip.has(k)||skip.has(p.id)||(p.eid&&skip.has(p.eid)))continue;
+  if(PUBS.some(o=>(p.eid&&o.eid===p.eid)||(o.year===p.year&&key(o)===key(p))))continue;
+  PUBS.push(p);
+}
 PUBS.sort((a,b)=>b.year-a.year);
 function initializeYears(){
  byId('year').add(new Option('All years',''));
@@ -627,8 +633,9 @@ function dashboard(){
    animateCount('s-cites',a.citations);
  }else byId('s-cites').textContent='2,226+';
  const conferences=PUBS.filter(p=>p.type==='conf').length;
- const info=PUBS.length+' listed works · '+(PUBS.length-conferences)+' journal articles · '+conferences+' conference papers. '+(cache.orcid_count?cache.orcid_count+' ORCID records before filtering. ':'Selected publications from the original site. ');
- byId('coverage').textContent=info;
+ const info=PUBS.length+' listed works · '+(PUBS.length-conferences)+' journal articles · '+conferences+' conference papers. '+(cache.orcid_count?cache.orcid_count+' records in the ORCID snapshot. ':'Selected publications from the original site. ');
+ const n=PUBS.filter(p=>!p.doi).length;
+ byId('coverage').textContent=info+(n?n+' works have no DOI listed. ':'');
  byId('status').textContent=(a?'Google Scholar · h-index '+a.hindex+' · i10-index '+a.i10index:'* Google Scholar citations from the original site. Refresh pending.')+'   '+Object.entries(cache.dates).map(([k,v])=>k+' '+v).join(' · ');
  const counts={}; for(const p of PUBS)counts[p.year]=(counts[p.year]||0)+1;
  byId('plots').innerHTML=bars('Listed works by publication year',counts)+bars('Annual citations · Google Scholar',a?.history||{});
@@ -646,8 +653,8 @@ function renderPubs() {
   const q = (document.getElementById('pub-search-input').value||'').toLowerCase();
   const sort = document.querySelector('#sort').value;
   let data = PUBS.filter(p => {
-    const match = !q || p.title.toLowerCase().includes(q) || p.authors.replace(/<[^>]+>/g,'').toLowerCase().includes(q) || p.journal.toLowerCase().includes(q);
-    const filt = currentFilter==='all' || p.type===currentFilter || (currentFilter==='journals' && p.type!=='conf');
+    const match = !q || (p.eid||'').includes(q) || p.title.toLowerCase().includes(q) || p.authors.replace(/<[^>]+>/g,'').toLowerCase().includes(q) || p.journal.toLowerCase().includes(q);
+    const filt = (currentFilter==='nodoi' && !p.doi) || currentFilter==='all' || p.type===currentFilter || (currentFilter==='journals' && p.type!=='conf');
     return (match || (p.doi||'').toLowerCase().includes(q)) && filt && (!byId('year').value || +byId('year').value===p.year);
   });
   data.sort((a,b) => sort==='cites' ? (b.cites??-1)-(a.cites??-1) : sort==='oldest' ? a.year-b.year : b.year-a.year);
@@ -663,15 +670,17 @@ function pubCard(p) {
     `<span class="pub-badge pb-year">${p.year}</span>`
   ];
   const doiBtn = p.doi ? `<a href="https://doi.org/${p.doi}" target="_blank" rel="noopener noreferrer" class="btn-sm primary"><i class="fas fa-external-link-alt"></i>DOI</a>` : '';
+  const recordBtn=p.doi?'':`<a href="https://orcid.org/0000-0003-0177-5089" target="_blank" rel="noopener noreferrer" class="btn-sm">ORCID profile ↗</a>`+
+   (p.eid?`<a href="https://www.scopus.com/record/display.uri?eid=${encodeURIComponent(p.eid)}" target="_blank" rel="noopener noreferrer" class="btn-sm primary">Scopus ↗</a>`:'');
   const absBtn = p.abstract ? `<button class="btn-sm" onclick="toggleAbs('abs-${p.id}',this)"><i class="fas fa-chevron-down"></i>Abstract</button>` : '';
   const absDiv = p.abstract ? `<div class="pub-abstract" id="abs-${p.id}">${p.abstract}</div>` : '';
   return `<div class="pub-card ${p.type}">
     <div class="pub-top"><div class="pub-badges">${badges.join('')}</div><span style="font-size:12px;font-weight:600;color:var(--soft)">${p.id.startsWith('D')?'':'['+p.id+']'}</span></div>
     <div class="pub-title">${p.title}</div>
-    <div class="pub-authors">${p.authors||'ORCID record · Follow DOI for author list'}</div>
+    <div class="pub-authors">${p.authors||(p.doi?'ORCID record · Follow DOI for author list':'ORCID record · No DOI listed'+(p.eid?' · '+p.eid:''))}</div>
     <div class="pub-journal"><b>${p.journal}</b> · ${p.details}${p.cites!=null?' · Crossref citations: '+p.cites:''}</div>
     <div class="pub-actions">
-      ${doiBtn}
+      ${doiBtn}${recordBtn}
       ${p.authors ? `<button class="btn-sm" onclick="copyCite('${p.id}')"><i class="fas fa-copy"></i>Copy Citation</button>` : ''}
       ${absBtn}
     </div>

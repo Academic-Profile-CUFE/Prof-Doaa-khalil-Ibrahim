@@ -16,27 +16,44 @@ def doi(value):
     s=re.sub(r'^(https?://(dx\.)?doi\.org/|doi:\s*)','',str(value).strip().lower())
     return s if re.fullmatch(r'10\.\d{4,9}/[-a-z0-9._;()/+:]+',s) else ''
 
-def orcid(summaries=None):
+# Public ORCID snapshot, 2026-12-14. Used only until the first successful refresh.
+INITIAL_ROWS = [(2021, 'journal', '2-s2.0-85116515509', 'Enhancing Thermal Performance And Lifetime Cycles Of Li-Ion Battery In Electric Vehicles'), (2021, 'journal', '2-s2.0-85123891095', 'Multi-objective Sizing of a Standalone Renewable Power System for Offshore Oil and Gas Applications'), (2020, 'journal', '2-s2.0-85099372095', 'A Proposed Passive Islanding Detection Approach for Improving Protection Systems'), (2020, 'journal', '2-s2.0-85092188781', 'Islanding detection using rate of change of zero sequence of second harmonic voltage'), (2019, 'journal', '2-s2.0-85084552974', 'Power management regulation control integrated with demand side management for stand-alone hybrid microgrid considering battery degradation'), (2016, 'journal', '2-s2.0-84971455190', 'Evaluating the energy system in Yemen'), (2014, 'journal', '2-s2.0-84899768385', 'Optimal sizing and economic analysis of different configurations of photovoltaic systems'), (2010, 'journal', '2-s2.0-79956128318', 'Improving Mho and Quadrilateral relays performance during power swings'), (2006, 'conf', '2-s2.0-77749252726', 'A proposed particle swarm optimization technique for solving non-linear economic dispatch problem'), (2005, 'conf', '2-s2.0-28844487057', 'A travelling wave based fault location scheme for aged power cables'), (2005, 'conf', '2-s2.0-27144470273', 'A wavelet-based fault location technique for aged power cables'), (2005, 'conf', '2-s2.0-27144486162', 'An accurate scheme for fault location in combined overhead line with underground power cable'), (2005, 'conf', '2-s2.0-27144535763', 'An PMU double ended fault location scheme for aged power cables')]
+
+def initial_records():
+    return {eid:dict(id='D'+hashlib.sha256(eid.encode()).hexdigest()[:9],
+        eid=eid, title=html.escape(title), type=kind, year=year, doi='', authors='',
+        journal='Conference paper' if kind=='conf' else 'Journal article',
+        details=str(year),source='ORCID') for year,kind,eid,title in INITIAL_ROWS}
+
+def orcid(summaries=None, supplemental=None):
     h={'Accept':'application/vnd.orcid+json'}
     if os.getenv('ORCID_TOKEN'):
         h['Authorization']='Bearer '+os.environ['ORCID_TOKEN']
     groups=get('https://pub.orcid.org/v3.0/'+ORCID+'/works',h)['group']
     ids=set()
     for g in groups:
-        group_ids=set()
-        for x in (g.get('external-ids') or {}).get('external-id',[]):
-            if x['external-id-type']=='doi' and x.get('external-id-relationship')=='self':
-                group_ids.add(doi(x['external-id-value']))
-        group_ids.discard('')
-        ids.update(group_ids)
-        if summaries is not None and len(group_ids)==1:
-            d=next(iter(group_ids))
-            for row in g.get('work-summary',[]):
-                paper=summary_paper(row,d)
-                if paper:
-                    summaries[d]=paper
-                    break
-    return ids-{''},len(groups)
+        rows=g.get('work-summary') or []
+        refs=[x for item in [g]+rows for x in (item.get('external-ids') or {}).get('external-id',[])
+              if x.get('external-id-relationship','self')=='self']
+        ds={doi(x.get('external-id-value')) for x in refs if x.get('external-id-type')=='doi'}-{''}
+        ids.update(ds)
+        if len(ds)>1:continue
+        d=next(iter(ds),'')
+        eid=next((v for v in (str(x.get('external-id-value','')).strip() for x in refs)
+                  if re.fullmatch(r'2-s2[.]0-[0-9]+',v)),'')
+        for row in rows:
+            p=summary_paper(row,d)
+            if not p:continue
+            if eid:p['eid']=eid
+            if d:
+                if summaries is not None:summaries[d]=p
+            elif supplemental is not None:
+                put=str(row.get('put-code',''))
+                k=eid or ('put:'+put if put.isdigit() else 'title:'+str(p['year'])+':'+p['title'])
+                p['id']='D'+hashlib.sha256(k.encode()).hexdigest()[:9]
+                supplemental[k]=p
+            break
+    return ids,len(groups)
 
 def summary_paper(row,d):
     kind={'journal-article':'journal','conference-paper':'conf'}.get(row.get('type'))
@@ -100,13 +117,17 @@ def refresh(data):
     dates=data['dates']
     succeeded=False
     summaries={}
+    supplemental={}
     for label,fn,key in [('ORCID',orcid,None),('Scopus',scopus,'ELSEVIER_API_KEY'),('OpenAlex',openalex,'OPENALEX_API_KEY'),('Scholar',scholar,'SEARCHAPI_KEY')]:
         if key and not os.getenv(key):continue
         try:
             if label=='Scholar':data['scholar']=fn()
             else:
-                ids,total=fn(summaries) if label=='ORCID' else fn()
-                if not ids:raise ValueError()
+                ids,total=fn(summaries,supplemental) if label=='ORCID' else fn()
+                if not ids and not (label=='ORCID' and supplemental):raise ValueError()
+                if label=='ORCID':
+                    data['orcid_extra']=supplemental
+                    data['orcid_summaries']=summaries
                 data['sources'][label]=sorted(ids)
                 if total:data['orcid_count']=total
             dates[label]=TODAY
@@ -141,6 +162,16 @@ def build(data):
     out.mkdir(exist_ok=True)
     template=Path('template.html').read_text()
     assert template.count('__DATA__')==1
+    # Keep non-DOI records out of Crossref lookups and the DOI cache.
+    extras=data.get('orcid_extra')
+    if extras is None:
+        extras=initial_records() if data.get('dates',{}).get('ORCID')=='2026-12-14' and data.get('orcid_count')==103 else {}
+    works=dict(data['works'])
+    for d,p in data.get('orcid_summaries',{}).items():
+        if d in data.get('sources',{}).get('ORCID',[]):
+            works.setdefault(d,p)
+    data={**data,'works':works,'orcid_extra':extras}
+    data.pop('orcid_summaries',None)
     payload=json.dumps(data,ensure_ascii=True).replace('<',r'\u003c')
     (out/'index.html').write_text(template.replace('__DATA__',payload))
 

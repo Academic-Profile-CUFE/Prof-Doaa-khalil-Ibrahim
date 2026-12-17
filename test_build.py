@@ -38,3 +38,23 @@ class Tests(unittest.TestCase):
             self.assertEqual(data['works'][d]['title'],'Kept')
     def test_missing_year(self):
         self.assertIsNone(b.summary_paper({'type':'journal-article'},'10.1234/example'))
+    def test_eid_promotion(self):
+        row={'title':{'title':{'value':'Sample'}},'publication-date':{'year':{'value':'2021'}},'type':'journal-article','put-code':42}
+        refs=[{'external-id-type':'eid','external-id-value':'2-s2.0-123','external-id-relationship':'self'}]
+        group={'work-summary':[row],'external-ids':{'external-id':refs}}
+        data=dict(works={},checked={},dates={},sources={})
+        with patch.dict(b.os.environ,{},clear=True),patch('build.get',return_value={'group':[group]}),patch('build.crossref',return_value=None),patch('build.time.sleep'):
+            b.refresh(data)
+            self.assertEqual(list(data['orcid_extra']),['2-s2.0-123'])
+            refs.append({'external-id-type':'doi','external-id-value':'10.1234/abc','external-id-relationship':'self'})
+            b.refresh(data)
+            self.assertEqual(data['orcid_extra'],{})
+            self.assertEqual(data['orcid_summaries']['10.1234/abc']['title'],'Sample')
+    def test_no_eid(self):
+        row={'title':{'title':{'value':'Test'}},'publication-date':{'year':{'value':'2021'}},'type':'conference-paper','put-code':42}
+        g={'work-summary':[row]}
+        extra={}
+        with patch('build.get',return_value={'group':[g,g]}):
+            b.orcid({},extra)
+            self.assertEqual(list(extra),['put:42'])
+            self.assertEqual(extra['put:42']['type'],'conf')
